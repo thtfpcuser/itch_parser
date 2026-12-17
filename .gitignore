@@ -1,0 +1,16 @@
+# Deny-by-default: only publish the parser and protocol specs.
+*
+!.gitignore
+!itch_parser/
+!itch_parser/**
+!moldudp.pdf
+!NQTVITCHspecification.pdf
+
+# Never publish build outputs even under itch_parser/
+itch_parser/build/
+itch_parser/**/build/
+**/*.exe
+**/*.lib
+**/*.obj
+**/*.pdb
+**/.vs/
