@@ -156,12 +156,72 @@ void invoke(H&, const Rpii&, long) {}
 
 }  // namespace detail
 
+// Result of scanning a length-prefixed ITCH daily file.
+struct ParseFileResult {
+    std::uint64_t messages = 0;
+    bool truncated_eof = false;   // incomplete final frame at end of buffer
+    std::size_t truncate_offset = 0;
+    std::size_t truncate_need = 0;
+    std::size_t truncate_have = 0;
+};
+
 // Handler with optional on_* methods. Unknown / short messages call on_unknown / on_error.
+// End-of-file truncation calls on_truncated (soft) instead of on_error.
 template <typename Handler>
 class Parser {
 public:
     explicit Parser(Handler& handler) : handler_(handler) {}
 
+private:
+    Handler& handler_;
+
+    void call_unknown(char type, const std::uint8_t* data, std::size_t len) {
+        call_unknown_impl(type, data, len, 0);
+    }
+
+    template <typename H = Handler>
+    auto call_unknown_impl(char type, const std::uint8_t* data, std::size_t len, int)
+        -> decltype(std::declval<H&>().on_unknown(type, data, len), void()) {
+        handler_.on_unknown(type, data, len);
+    }
+
+    void call_unknown_impl(char, const std::uint8_t*, std::size_t, long) {}
+
+    void call_error(const std::string& what) { call_error_impl(what, 0); }
+
+    template <typename H = Handler>
+    auto call_error_impl(const std::string& what, int)
+        -> decltype(std::declval<H&>().on_error(what), void()) {
+        handler_.on_error(what);
+    }
+
+    void call_error_impl(const std::string&, long) {}
+
+    void report_eof_truncation(const ParseFileResult& result) {
+        report_eof_truncation_impl(result, 0);
+    }
+
+    template <typename H = Handler>
+    auto report_eof_truncation_impl(const ParseFileResult& result, int)
+        -> decltype(std::declval<H&>().on_truncated(result), void()) {
+        handler_.on_truncated(result);
+    }
+
+    void report_eof_truncation_impl(const ParseFileResult&, long) {}
+
+    template <typename Msg, std::size_t Expected, typename DecodeFn>
+    void dispatch(const std::uint8_t* data, std::size_t len, DecodeFn decode) {
+        if (len < Expected) {
+            call_error(std::string("message '") + static_cast<char>(data[0]) +
+                       "' too short: " + std::to_string(len) + " < " +
+                       std::to_string(Expected));
+            return;
+        }
+        const Msg msg = decode(data);
+        detail::invoke(handler_, msg, 0);
+    }
+
+public:
     // Decode one ITCH payload (no 2-byte length prefix).
     void parse_message(const std::uint8_t* data, std::size_t len) {
         if (len == 0) {
@@ -222,64 +282,37 @@ public:
     }
 
     // Nasdaq daily binary file: [uint16 BE length][payload]...
-    std::uint64_t parse_file_buffer(const std::uint8_t* data, std::size_t size) {
+    // Complete messages are parsed; a cut-off final frame is reported as truncated_eof
+    // (e.g. a partial sample cut mid-frame) and does not invoke on_error.
+    ParseFileResult parse_file_buffer(const std::uint8_t* data, std::size_t size) {
+        ParseFileResult result;
         std::size_t off = 0;
-        std::uint64_t count = 0;
         while (off + 2 <= size) {
             const std::uint16_t msg_len = be16(data + off);
+            const std::size_t frame_off = off;
             off += 2;
             if (off + msg_len > size) {
-                call_error("truncated message at offset " + std::to_string(off - 2) +
-                           " (need " + std::to_string(msg_len) + " bytes, have " +
-                           std::to_string(size - off) + ")");
+                result.truncated_eof = true;
+                result.truncate_offset = frame_off;
+                result.truncate_need = msg_len;
+                result.truncate_have = size - off;
+                report_eof_truncation(result);
                 break;
             }
             parse_message(data + off, msg_len);
             off += msg_len;
-            ++count;
+            ++result.messages;
         }
+        // Fewer than 2 bytes left: incomplete length prefix at EOF.
         if (off < size && off + 2 > size) {
-            call_error("trailing " + std::to_string(size - off) + " byte(s) after last message");
+            result.truncated_eof = true;
+            result.truncate_offset = off;
+            result.truncate_need = 2;
+            result.truncate_have = size - off;
+            report_eof_truncation(result);
         }
-        return count;
+        return result;
     }
-
-private:
-    Handler& handler_;
-
-    template <typename Msg, std::size_t Expected, typename DecodeFn>
-    void dispatch(const std::uint8_t* data, std::size_t len, DecodeFn decode) {
-        if (len < Expected) {
-            call_error(std::string("message '") + static_cast<char>(data[0]) +
-                       "' too short: " + std::to_string(len) + " < " +
-                       std::to_string(Expected));
-            return;
-        }
-        const Msg msg = decode(data);
-        detail::invoke(handler_, msg, 0);
-    }
-
-    void call_unknown(char type, const std::uint8_t* data, std::size_t len) {
-        call_unknown_impl(type, data, len, 0);
-    }
-
-    template <typename H = Handler>
-    auto call_unknown_impl(char type, const std::uint8_t* data, std::size_t len, int)
-        -> decltype(std::declval<H&>().on_unknown(type, data, len), void()) {
-        handler_.on_unknown(type, data, len);
-    }
-
-    void call_unknown_impl(char, const std::uint8_t*, std::size_t, long) {}
-
-    void call_error(const std::string& what) { call_error_impl(what, 0); }
-
-    template <typename H = Handler>
-    auto call_error_impl(const std::string& what, int)
-        -> decltype(std::declval<H&>().on_error(what), void()) {
-        handler_.on_error(what);
-    }
-
-    void call_error_impl(const std::string&, long) {}
 };
 
 }  // namespace itch

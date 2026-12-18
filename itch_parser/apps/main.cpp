@@ -28,9 +28,12 @@ std::string fmt_ts(std::uint64_t ns) {
 struct VwapHandler {
     itch::VwapEngine engine;
     bool quiet = false;
+    bool strict = false;
     std::uint64_t print_limit = static_cast<std::uint64_t>(-1);  // unlimited
     std::uint64_t printed = 0;
     std::uint64_t errors = 0;
+    bool truncated_eof = false;
+    std::uint64_t messages = 0;
 
     void emit(std::uint64_t ts_ns,
               char msg_type,
@@ -102,13 +105,29 @@ struct VwapHandler {
         std::cerr << "error: " << what << "\n";
     }
 
+    void on_truncated(const itch::ParseFileResult& r) {
+        truncated_eof = true;
+        std::cerr << "warning: file truncated at EOF offset " << r.truncate_offset
+                  << " (need " << r.truncate_need << " payload bytes, have "
+                  << r.truncate_have << "); "
+                  << r.messages << " complete message(s) parsed\n";
+        if (strict) {
+            ++errors;
+        }
+    }
+
     void print_summary() const {
         std::cout << "\n--- VWAP summary ---\n"
+                  << "  messages parsed: " << messages << "\n"
                   << "  trades applied: " << engine.trade_count << "\n"
                   << "  symbols: " << engine.by_stock.size() << "\n"
                   << "  open orders: " << engine.orders.size() << "\n"
                   << "  missing order refs: " << engine.missing_orders << "\n"
                   << "  skipped non-printable C: " << engine.skipped_nonprintable << "\n";
+        if (truncated_eof) {
+            std::cout << "  truncated EOF: yes"
+                      << (strict ? " (strict)" : " (ignored)") << "\n";
+        }
         if (errors) {
             std::cout << "  parse errors: " << errors << "\n";
         }
@@ -126,10 +145,12 @@ struct VwapHandler {
 
 struct DumpHandler {
     bool verbose = false;
+    bool strict = false;
     std::uint64_t counts[256] = {};
     std::uint64_t printed = 0;
     std::uint64_t max_print = 20;
     std::uint64_t errors = 0;
+    bool truncated_eof = false;
 
     void bump(char t) { ++counts[static_cast<unsigned char>(t)]; }
     bool want_print() const { return verbose || printed < max_print; }
@@ -243,6 +264,17 @@ struct DumpHandler {
         std::cerr << "error: " << what << "\n";
     }
 
+    void on_truncated(const itch::ParseFileResult& r) {
+        truncated_eof = true;
+        std::cerr << "warning: file truncated at EOF offset " << r.truncate_offset
+                  << " (need " << r.truncate_need << " payload bytes, have "
+                  << r.truncate_have << "); "
+                  << r.messages << " complete message(s) parsed\n";
+        if (strict) {
+            ++errors;
+        }
+    }
+
     void print_summary(std::uint64_t total) const {
         std::cout << "\n--- summary: " << total << " messages ---\n";
         const char* order = "SRHYLVWKAFECXDUPQBIN";
@@ -251,6 +283,10 @@ struct DumpHandler {
             if (c) {
                 std::cout << "  " << *p << ": " << c << "\n";
             }
+        }
+        if (truncated_eof) {
+            std::cout << "  truncated EOF: yes"
+                      << (strict ? " (strict)" : " (ignored)") << "\n";
         }
         if (errors) {
             std::cout << "  errors: " << errors << "\n";
@@ -266,6 +302,7 @@ void usage(const char* argv0) {
         << "  --dump            Dump decoded messages instead of VWAP\n"
         << "  --quiet           VWAP mode: summary only (no per-trade lines)\n"
         << "  --limit N         Max lines to print (VWAP or dump)\n"
+        << "  --strict          Treat truncated EOF as an error (default: warn only)\n"
         << "  -v, --verbose     Dump mode: print all messages\n"
         << "  -h, --help        Show help\n";
 }
@@ -277,6 +314,7 @@ int main(int argc, char** argv) {
     bool dump_mode = false;
     bool quiet = false;
     bool verbose = false;
+    bool strict = false;
     std::uint64_t limit = static_cast<std::uint64_t>(-1);
     bool limit_set = false;
 
@@ -286,6 +324,8 @@ int main(int argc, char** argv) {
             dump_mode = true;
         } else if (arg == "--quiet") {
             quiet = true;
+        } else if (arg == "--strict") {
+            strict = true;
         } else if (arg == "-v" || arg == "--verbose") {
             verbose = true;
         } else if (arg == "--limit" && i + 1 < argc) {
@@ -314,24 +354,27 @@ int main(int argc, char** argv) {
         if (dump_mode) {
             DumpHandler handler;
             handler.verbose = verbose;
+            handler.strict = strict;
             if (limit_set) {
                 handler.max_print = limit;
             } else if (!verbose) {
                 handler.max_print = 20;
             }
             itch::Parser<DumpHandler> parser(handler);
-            const std::uint64_t n = parser.parse_file_buffer(buf.data(), buf.size());
-            handler.print_summary(n);
+            const itch::ParseFileResult r = parser.parse_file_buffer(buf.data(), buf.size());
+            handler.print_summary(r.messages);
             return handler.errors ? 2 : 0;
         }
 
         VwapHandler handler;
         handler.quiet = quiet;
+        handler.strict = strict;
         if (limit_set) {
             handler.print_limit = limit;
         }
         itch::Parser<VwapHandler> parser(handler);
-        parser.parse_file_buffer(buf.data(), buf.size());
+        const itch::ParseFileResult r = parser.parse_file_buffer(buf.data(), buf.size());
+        handler.messages = r.messages;
         handler.print_summary();
         return handler.errors ? 2 : 0;
     } catch (const std::exception& ex) {
