@@ -1,6 +1,9 @@
-# Deny-by-default: only publish the parser and protocol specs.
+# Deny-by-default: only publish the parser, specs, and project docs.
 *
 !.gitignore
+!LICENSE
+!NOTICE
+!README.md
 !itch_parser/
 !itch_parser/**
 !moldudp.pdf
@@ -14,3 +17,5 @@ itch_parser/**/build/
 **/*.obj
 **/*.pdb
 **/.vs/
+**/__pycache__/
+**/*.pyc
