@@ -4,11 +4,13 @@
 Official public source (HTTPS; the old FTP URL is obsolete):
   https://emi.nasdaq.com/ITCH/Nasdaq%20ITCH/
 
+Downloads are decompressed automatically into itch_parser/testdata/ so the
+parser can read them directly (it does not understand .gz / .zip).
+
 Examples:
   python download_itch_data.py --list
   python download_itch_data.py --smallest
   python download_itch_data.py --file S112825-v50.txt.gz
-  python download_itch_data.py --file S112825-v50.txt.gz --decompress
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 from pathlib import Path
 
 BASE_URL = "https://emi.nasdaq.com/ITCH/Nasdaq%20ITCH/"
@@ -140,13 +143,51 @@ def download_file(filename: str, dest: Path, force: bool = False) -> Path:
 
 
 def decompress_gzip(path: Path) -> Path:
-    if not path.name.endswith(".gz"):
+    if path.suffix.lower() != ".gz":
         raise SystemExit(f"Not a .gz file: {path}")
-    out = path.with_suffix("")  # strip .gz
+    # S112825-v50.txt.gz -> S112825-v50.txt (still binary ITCH payload)
+    out = path.with_suffix("")
     print(f"Decompressing {path.name} -> {out.name} ...")
     with gzip.open(path, "rb") as src, open(out, "wb") as dst:
         shutil.copyfileobj(src, dst, length=CHUNK)
     print(f"Saved {out} ({format_bytes(out.stat().st_size)})")
+    return out
+
+
+def decompress_zip(path: Path) -> Path:
+    if path.suffix.lower() != ".zip":
+        raise SystemExit(f"Not a .zip file: {path}")
+    print(f"Extracting {path.name} ...")
+    with zipfile.ZipFile(path, "r") as zf:
+        members = [m for m in zf.namelist() if not m.endswith("/")]
+        if not members:
+            raise SystemExit(f"Zip archive is empty: {path}")
+        # Prefer a single top-level payload; otherwise extract all into testdata/.
+        if len(members) == 1:
+            member = members[0]
+            out = path.parent / Path(member).name
+            with zf.open(member) as src, open(out, "wb") as dst:
+                shutil.copyfileobj(src, dst, length=CHUNK)
+            print(f"Saved {out} ({format_bytes(out.stat().st_size)})")
+            return out
+        zf.extractall(path.parent)
+        for member in members:
+            print(f"  extracted {member}")
+        return path.parent / Path(members[0]).name
+
+
+def decompress_archive(path: Path, keep_archive: bool) -> Path:
+    lower = path.name.lower()
+    if lower.endswith(".gz"):
+        out = decompress_gzip(path)
+    elif lower.endswith(".zip"):
+        out = decompress_zip(path)
+    else:
+        return path
+
+    if not keep_archive:
+        path.unlink()
+        print(f"Removed archive {path.name}")
     return out
 
 
@@ -187,9 +228,14 @@ def main() -> int:
         help="Download the smallest available .gz/.zip sample",
     )
     parser.add_argument(
-        "--decompress",
+        "--no-decompress",
         action="store_true",
-        help="After download, gunzip into testdata/ (keeps the .gz)",
+        help="Keep the downloaded .gz/.zip as-is (default: auto-decompress for the parser)",
+    )
+    parser.add_argument(
+        "--keep-archive",
+        action="store_true",
+        help="After decompressing, also keep the original .gz/.zip",
     )
     parser.add_argument(
         "--force",
@@ -213,8 +259,9 @@ def main() -> int:
         for name in names:
             print(f"  {name}")
         if args.list and not args.file and not args.smallest:
-            print("\nUse --file NAME or --smallest to download into:")
+            print("\nDownloads are auto-decompressed into:")
             print(f"  {outdir}")
+            print("Use --file NAME or --smallest to download.")
             return 0
         if not args.file and not args.smallest:
             print("\nNo download requested. Pass --file NAME or --smallest.", file=sys.stderr)
@@ -232,18 +279,12 @@ def main() -> int:
             return 1
 
     path = download_file(filename, outdir, force=args.force)
-    if args.decompress and path.suffix.lower() == ".gz":
-        decompress_gzip(path)
+    if not args.no_decompress:
+        path = decompress_archive(path, keep_archive=args.keep_archive)
 
     print(f"\nDone. Data directory: {outdir}")
     print("Example parse:")
-    target = path.with_suffix("") if args.decompress and path.suffix.lower() == ".gz" else path
-    # Parser expects uncompressed length-prefixed ITCH; mention gunzip if still .gz
-    if str(target).endswith(".gz"):
-        print(f"  (decompress first) python {Path(__file__).name} --file {filename} --decompress")
-        print(f"  itch_parser.exe {outdir / Path(filename).with_suffix('').name}")
-    else:
-        print(f"  itch_parser.exe {target}")
+    print(f"  itch_parser.exe {path}")
     return 0
 
 
