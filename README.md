@@ -1,8 +1,52 @@
 # itch_parser
 
-C++17 library and CLI for parsing NASDAQ TotalView-ITCH 5.0 daily files and computing a running per-stock VWAP on trades.
+C++17 library and CLI for NASDAQ TotalView-ITCH 5.0 tick files.
 
 This repository is published primarily to demonstrate AI-assisted software development. It is intended for **research, education, and testing**.
+
+## Problem Description
+
+Write an efficient program that parses trades from a NASDAQ ITCH 5.0 tick data file and, on each trade, displays a running volume-weighted average price (VWAP) for each stock.
+
+## Data
+
+Raw TotalView-ITCH 5.0 sample / historical day files are published by Nasdaq on the public EMI HTTP directory (the older anonymous FTP URL is obsolete):
+
+- Browse / download: [https://emi.nasdaq.com/ITCH/Nasdaq%20ITCH/](https://emi.nasdaq.com/ITCH/Nasdaq%20ITCH/)
+
+Files are typically multi-gigabyte `.gz` archives (for example `SMMDDYY-v50.txt.gz` or `MMDDYYYY.NASDAQ_ITCH50.gz`).
+
+**How to obtain data for this project**
+
+1. List available remote files:
+   ```bash
+   python itch_parser/scripts/download_itch_data.py --list
+   ```
+2. Download a chosen day into `itch_parser/testdata/` (auto-decompresses for the parser):
+   ```bash
+   python itch_parser/scripts/download_itch_data.py --file S112825-v50.txt.gz
+   # or the smallest available sample:
+   python itch_parser/scripts/download_itch_data.py --smallest
+   ```
+3. Run the CLI on the decompressed file under `itch_parser/testdata/`.
+
+A tiny synthetic fixture is also included at `itch_parser/testdata/sample_trades.bin` for smoke tests without a full day download.
+
+## Specification
+
+ITCH 5.0 message layouts and MoldUDP framing are defined by Nasdaq protocol documents.
+
+**How to obtain the specifications**
+
+1. **Bundled copies** (for offline reference in this repository):
+   - [`documents/NQTVITCHspecification.pdf`](documents/NQTVITCHspecification.pdf) — NASDAQ TotalView-ITCH 5.0
+   - [`documents/moldudp.pdf`](documents/moldudp.pdf) — MoldUDP (lower-level transport that can carry ITCH messages; live feeds often use MoldUDP64)
+
+2. **Official / canonical sources** (check Nasdaq Trader for the latest revisions):
+   - ITCH 5.0: [https://www.nasdaqtrader.com/content/technicalsupport/specifications/dataproducts/NQTVITCHspecification.pdf](https://www.nasdaqtrader.com/content/technicalsupport/specifications/dataproducts/NQTVITCHspecification.pdf)
+   - MoldUDP: [https://www.nasdaqtrader.com/content/technicalsupport/specifications/dataproducts/moldudp.pdf](https://www.nasdaqtrader.com/content/technicalsupport/specifications/dataproducts/moldudp.pdf)
+
+Protocol documents remain the property of their respective owners (NASDAQ / Nasdaq, Inc.). This project does not claim ownership of those specifications.
 
 ## Intended use
 
@@ -47,18 +91,7 @@ itch_parser/build/Release/itch_parser.exe path/to/itch_file
 
 # Message dump
 itch_parser/build/Release/itch_parser.exe --dump path/to/itch_file
-
-# Download a public sample day into itch_parser/testdata/ (auto-decompresses)
-python itch_parser/scripts/download_itch_data.py --list
-python itch_parser/scripts/download_itch_data.py --file S112825-v50.txt.gz
 ```
-
-## Specs included
-
-- `documents/NQTVITCHspecification.pdf` — TotalView-ITCH 5.0
-- `documents/moldudp.pdf` — MoldUDP transport (reference; live feeds often use MoldUDP64)
-
-Protocol documents remain the property of their respective owners (NASDAQ / Nasdaq, Inc.). This project does not claim ownership of those specifications.
 
 ## Layout
 
