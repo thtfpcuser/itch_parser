@@ -7,3 +7,4 @@
 #include "itch/parser.hpp"
 #include "itch/moldudp64.hpp"
 #include "itch/file.hpp"
+#include "itch/vwap.hpp"

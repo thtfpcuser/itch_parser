@@ -5,8 +5,156 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <utility>
 
 namespace itch {
+namespace detail {
+
+// Optional handler hooks: compile only if Handler defines the matching on_*.
+template <typename H>
+auto invoke(H& h, const SystemEvent& m, int) -> decltype(h.on_system_event(m), void()) {
+    h.on_system_event(m);
+}
+template <typename H>
+void invoke(H&, const SystemEvent&, long) {}
+
+template <typename H>
+auto invoke(H& h, const StockDirectory& m, int) -> decltype(h.on_stock_directory(m), void()) {
+    h.on_stock_directory(m);
+}
+template <typename H>
+void invoke(H&, const StockDirectory&, long) {}
+
+template <typename H>
+auto invoke(H& h, const StockTradingAction& m, int)
+    -> decltype(h.on_stock_trading_action(m), void()) {
+    h.on_stock_trading_action(m);
+}
+template <typename H>
+void invoke(H&, const StockTradingAction&, long) {}
+
+template <typename H>
+auto invoke(H& h, const RegSho& m, int) -> decltype(h.on_reg_sho(m), void()) {
+    h.on_reg_sho(m);
+}
+template <typename H>
+void invoke(H&, const RegSho&, long) {}
+
+template <typename H>
+auto invoke(H& h, const MarketParticipantPosition& m, int)
+    -> decltype(h.on_market_participant_position(m), void()) {
+    h.on_market_participant_position(m);
+}
+template <typename H>
+void invoke(H&, const MarketParticipantPosition&, long) {}
+
+template <typename H>
+auto invoke(H& h, const MwcbDecline& m, int) -> decltype(h.on_mwcb_decline(m), void()) {
+    h.on_mwcb_decline(m);
+}
+template <typename H>
+void invoke(H&, const MwcbDecline&, long) {}
+
+template <typename H>
+auto invoke(H& h, const MwcbStatus& m, int) -> decltype(h.on_mwcb_status(m), void()) {
+    h.on_mwcb_status(m);
+}
+template <typename H>
+void invoke(H&, const MwcbStatus&, long) {}
+
+template <typename H>
+auto invoke(H& h, const IpoQuotingPeriod& m, int) -> decltype(h.on_ipo_quoting(m), void()) {
+    h.on_ipo_quoting(m);
+}
+template <typename H>
+void invoke(H&, const IpoQuotingPeriod&, long) {}
+
+template <typename H>
+auto invoke(H& h, const AddOrder& m, int) -> decltype(h.on_add_order(m), void()) {
+    h.on_add_order(m);
+}
+template <typename H>
+void invoke(H&, const AddOrder&, long) {}
+
+template <typename H>
+auto invoke(H& h, const AddOrderMpid& m, int) -> decltype(h.on_add_order_mpid(m), void()) {
+    h.on_add_order_mpid(m);
+}
+template <typename H>
+void invoke(H&, const AddOrderMpid&, long) {}
+
+template <typename H>
+auto invoke(H& h, const OrderExecuted& m, int) -> decltype(h.on_order_executed(m), void()) {
+    h.on_order_executed(m);
+}
+template <typename H>
+void invoke(H&, const OrderExecuted&, long) {}
+
+template <typename H>
+auto invoke(H& h, const OrderExecutedWithPrice& m, int)
+    -> decltype(h.on_order_executed_with_price(m), void()) {
+    h.on_order_executed_with_price(m);
+}
+template <typename H>
+void invoke(H&, const OrderExecutedWithPrice&, long) {}
+
+template <typename H>
+auto invoke(H& h, const OrderCancel& m, int) -> decltype(h.on_order_cancel(m), void()) {
+    h.on_order_cancel(m);
+}
+template <typename H>
+void invoke(H&, const OrderCancel&, long) {}
+
+template <typename H>
+auto invoke(H& h, const OrderDelete& m, int) -> decltype(h.on_order_delete(m), void()) {
+    h.on_order_delete(m);
+}
+template <typename H>
+void invoke(H&, const OrderDelete&, long) {}
+
+template <typename H>
+auto invoke(H& h, const OrderReplace& m, int) -> decltype(h.on_order_replace(m), void()) {
+    h.on_order_replace(m);
+}
+template <typename H>
+void invoke(H&, const OrderReplace&, long) {}
+
+template <typename H>
+auto invoke(H& h, const Trade& m, int) -> decltype(h.on_trade(m), void()) {
+    h.on_trade(m);
+}
+template <typename H>
+void invoke(H&, const Trade&, long) {}
+
+template <typename H>
+auto invoke(H& h, const CrossTrade& m, int) -> decltype(h.on_cross_trade(m), void()) {
+    h.on_cross_trade(m);
+}
+template <typename H>
+void invoke(H&, const CrossTrade&, long) {}
+
+template <typename H>
+auto invoke(H& h, const BrokenTrade& m, int) -> decltype(h.on_broken_trade(m), void()) {
+    h.on_broken_trade(m);
+}
+template <typename H>
+void invoke(H&, const BrokenTrade&, long) {}
+
+template <typename H>
+auto invoke(H& h, const Noii& m, int) -> decltype(h.on_noii(m), void()) {
+    h.on_noii(m);
+}
+template <typename H>
+void invoke(H&, const Noii&, long) {}
+
+template <typename H>
+auto invoke(H& h, const Rpii& m, int) -> decltype(h.on_rpii(m), void()) {
+    h.on_rpii(m);
+}
+template <typename H>
+void invoke(H&, const Rpii&, long) {}
+
+}  // namespace detail
 
 // Handler with optional on_* methods. Unknown / short messages call on_unknown / on_error.
 template <typename Handler>
@@ -23,67 +171,50 @@ public:
         const char type = static_cast<char>(data[0]);
         switch (type) {
             case 'S':
-                return dispatch<SystemEvent, size::SystemEvent>(
-                    data, len, &Handler::on_system_event, &decode_system_event);
+                return dispatch<SystemEvent, size::SystemEvent>(data, len, &decode_system_event);
             case 'R':
                 return dispatch<StockDirectory, size::StockDirectory>(
-                    data, len, &Handler::on_stock_directory, &decode_stock_directory);
+                    data, len, &decode_stock_directory);
             case 'H':
                 return dispatch<StockTradingAction, size::StockTradingAction>(
-                    data, len, &Handler::on_stock_trading_action, &decode_stock_trading_action);
+                    data, len, &decode_stock_trading_action);
             case 'Y':
-                return dispatch<RegSho, size::RegSho>(
-                    data, len, &Handler::on_reg_sho, &decode_reg_sho);
+                return dispatch<RegSho, size::RegSho>(data, len, &decode_reg_sho);
             case 'L':
                 return dispatch<MarketParticipantPosition, size::MarketParticipantPosition>(
-                    data, len, &Handler::on_market_participant_position,
-                    &decode_market_participant_position);
+                    data, len, &decode_market_participant_position);
             case 'V':
-                return dispatch<MwcbDecline, size::MwcbDecline>(
-                    data, len, &Handler::on_mwcb_decline, &decode_mwcb_decline);
+                return dispatch<MwcbDecline, size::MwcbDecline>(data, len, &decode_mwcb_decline);
             case 'W':
-                return dispatch<MwcbStatus, size::MwcbStatus>(
-                    data, len, &Handler::on_mwcb_status, &decode_mwcb_status);
+                return dispatch<MwcbStatus, size::MwcbStatus>(data, len, &decode_mwcb_status);
             case 'K':
-                return dispatch<IpoQuotingPeriod, size::IpoQuoting>(
-                    data, len, &Handler::on_ipo_quoting, &decode_ipo_quoting);
+                return dispatch<IpoQuotingPeriod, size::IpoQuoting>(data, len, &decode_ipo_quoting);
             case 'A':
-                return dispatch<AddOrder, size::AddOrder>(
-                    data, len, &Handler::on_add_order, &decode_add_order);
+                return dispatch<AddOrder, size::AddOrder>(data, len, &decode_add_order);
             case 'F':
-                return dispatch<AddOrderMpid, size::AddOrderMpid>(
-                    data, len, &Handler::on_add_order_mpid, &decode_add_order_mpid);
+                return dispatch<AddOrderMpid, size::AddOrderMpid>(data, len, &decode_add_order_mpid);
             case 'E':
                 return dispatch<OrderExecuted, size::OrderExecuted>(
-                    data, len, &Handler::on_order_executed, &decode_order_executed);
+                    data, len, &decode_order_executed);
             case 'C':
                 return dispatch<OrderExecutedWithPrice, size::OrderExecutedWithPrice>(
-                    data, len, &Handler::on_order_executed_with_price,
-                    &decode_order_executed_with_price);
+                    data, len, &decode_order_executed_with_price);
             case 'X':
-                return dispatch<OrderCancel, size::OrderCancel>(
-                    data, len, &Handler::on_order_cancel, &decode_order_cancel);
+                return dispatch<OrderCancel, size::OrderCancel>(data, len, &decode_order_cancel);
             case 'D':
-                return dispatch<OrderDelete, size::OrderDelete>(
-                    data, len, &Handler::on_order_delete, &decode_order_delete);
+                return dispatch<OrderDelete, size::OrderDelete>(data, len, &decode_order_delete);
             case 'U':
-                return dispatch<OrderReplace, size::OrderReplace>(
-                    data, len, &Handler::on_order_replace, &decode_order_replace);
+                return dispatch<OrderReplace, size::OrderReplace>(data, len, &decode_order_replace);
             case 'P':
-                return dispatch<Trade, size::Trade>(
-                    data, len, &Handler::on_trade, &decode_trade);
+                return dispatch<Trade, size::Trade>(data, len, &decode_trade);
             case 'Q':
-                return dispatch<CrossTrade, size::CrossTrade>(
-                    data, len, &Handler::on_cross_trade, &decode_cross_trade);
+                return dispatch<CrossTrade, size::CrossTrade>(data, len, &decode_cross_trade);
             case 'B':
-                return dispatch<BrokenTrade, size::BrokenTrade>(
-                    data, len, &Handler::on_broken_trade, &decode_broken_trade);
+                return dispatch<BrokenTrade, size::BrokenTrade>(data, len, &decode_broken_trade);
             case 'I':
-                return dispatch<Noii, size::Noii>(
-                    data, len, &Handler::on_noii, &decode_noii);
+                return dispatch<Noii, size::Noii>(data, len, &decode_noii);
             case 'N':
-                return dispatch<Rpii, size::Rpii>(
-                    data, len, &Handler::on_rpii, &decode_rpii);
+                return dispatch<Rpii, size::Rpii>(data, len, &decode_rpii);
             default:
                 call_unknown(type, data, len);
                 return;
@@ -91,7 +222,6 @@ public:
     }
 
     // Nasdaq daily binary file: [uint16 BE length][payload]...
-    // Returns number of complete messages parsed. Truncated trailing bytes are reported via on_error.
     std::uint64_t parse_file_buffer(const std::uint8_t* data, std::size_t size) {
         std::size_t off = 0;
         std::uint64_t count = 0;
@@ -117,8 +247,8 @@ public:
 private:
     Handler& handler_;
 
-    template <typename Msg, std::size_t Expected, typename MemFn, typename DecodeFn>
-    void dispatch(const std::uint8_t* data, std::size_t len, MemFn memfn, DecodeFn decode) {
+    template <typename Msg, std::size_t Expected, typename DecodeFn>
+    void dispatch(const std::uint8_t* data, std::size_t len, DecodeFn decode) {
         if (len < Expected) {
             call_error(std::string("message '") + static_cast<char>(data[0]) +
                        "' too short: " + std::to_string(len) + " < " +
@@ -126,23 +256,7 @@ private:
             return;
         }
         const Msg msg = decode(data);
-        call(memfn, msg);
-    }
-
-    template <typename MemFn, typename Msg>
-    void call(MemFn memfn, const Msg& msg) {
-        call_impl(memfn, msg, 0);
-    }
-
-    template <typename MemFn, typename Msg>
-    auto call_impl(MemFn memfn, const Msg& msg, int)
-        -> decltype((handler_.*memfn)(msg), void()) {
-        (handler_.*memfn)(msg);
-    }
-
-    template <typename MemFn, typename Msg>
-    void call_impl(MemFn, const Msg&, long) {
-        // Handler has no matching on_* - ignore.
+        detail::invoke(handler_, msg, 0);
     }
 
     void call_unknown(char type, const std::uint8_t* data, std::size_t len) {
@@ -157,9 +271,7 @@ private:
 
     void call_unknown_impl(char, const std::uint8_t*, std::size_t, long) {}
 
-    void call_error(const std::string& what) {
-        call_error_impl(what, 0);
-    }
+    void call_error(const std::string& what) { call_error_impl(what, 0); }
 
     template <typename H = Handler>
     auto call_error_impl(const std::string& what, int)

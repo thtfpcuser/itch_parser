@@ -1,4 +1,5 @@
 #include "itch_parser.hpp"
+#include "itch/vwap.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -23,7 +24,107 @@ std::string fmt_ts(std::uint64_t ns) {
     return buf;
 }
 
-struct PrintHandler {
+// nasdaq.docx: on each trade, display running VWAP per stock.
+struct VwapHandler {
+    itch::VwapEngine engine;
+    bool quiet = false;
+    std::uint64_t print_limit = static_cast<std::uint64_t>(-1);  // unlimited
+    std::uint64_t printed = 0;
+    std::uint64_t errors = 0;
+
+    void emit(std::uint64_t ts_ns,
+              char msg_type,
+              const std::string& stock,
+              std::uint32_t trade_shares,
+              std::uint32_t trade_price_raw,
+              const itch::VwapEngine::Stats& stats) {
+        if (quiet) {
+            return;
+        }
+        if (printed >= print_limit) {
+            return;
+        }
+        ++printed;
+        std::printf("VWAP %c  stock=%-8s  trade=%u@%.4f  running_vwap=%.4f  volume=%llu  t=%s\n",
+                    msg_type,
+                    stock.c_str(),
+                    trade_shares,
+                    itch::price4(trade_price_raw),
+                    stats.vwap(),
+                    static_cast<unsigned long long>(stats.volume),
+                    fmt_ts(ts_ns).c_str());
+    }
+
+    void on_add_order(const itch::AddOrder& m) { engine.on_add_order(m); }
+    void on_add_order_mpid(const itch::AddOrderMpid& m) { engine.on_add_order_mpid(m); }
+    void on_order_cancel(const itch::OrderCancel& m) { engine.on_order_cancel(m); }
+    void on_order_delete(const itch::OrderDelete& m) { engine.on_order_delete(m); }
+    void on_order_replace(const itch::OrderReplace& m) { engine.on_order_replace(m); }
+
+    void on_order_executed(const itch::OrderExecuted& m) {
+        std::string stock;
+        itch::VwapEngine::Stats st;
+        auto it = engine.orders.find(m.order_ref);
+        const std::uint32_t px = (it == engine.orders.end()) ? 0 : it->second.price;
+        if (engine.on_order_executed(m, stock, st)) {
+            emit(m.hdr.timestamp_ns, 'E', stock, m.executed_shares, px, st);
+        }
+    }
+
+    void on_order_executed_with_price(const itch::OrderExecutedWithPrice& m) {
+        std::string stock;
+        itch::VwapEngine::Stats st;
+        if (engine.on_order_executed_with_price(m, stock, st)) {
+            emit(m.base.hdr.timestamp_ns, 'C', stock, m.base.executed_shares, m.execution_price, st);
+        }
+    }
+
+    void on_trade(const itch::Trade& m) {
+        std::string stock;
+        itch::VwapEngine::Stats st;
+        if (engine.on_trade(m, stock, st)) {
+            emit(m.hdr.timestamp_ns, 'P', stock, m.shares, m.price, st);
+        }
+    }
+
+    void on_cross_trade(const itch::CrossTrade& m) {
+        std::string stock;
+        itch::VwapEngine::Stats st;
+        if (engine.on_cross_trade(m, stock, st)) {
+            const std::uint32_t qty =
+                m.shares > 0xFFFFFFFFull ? 0xFFFFFFFFu : static_cast<std::uint32_t>(m.shares);
+            emit(m.hdr.timestamp_ns, 'Q', stock, qty, m.cross_price, st);
+        }
+    }
+
+    void on_error(const std::string& what) {
+        ++errors;
+        std::cerr << "error: " << what << "\n";
+    }
+
+    void print_summary() const {
+        std::cout << "\n--- VWAP summary ---\n"
+                  << "  trades applied: " << engine.trade_count << "\n"
+                  << "  symbols: " << engine.by_stock.size() << "\n"
+                  << "  open orders: " << engine.orders.size() << "\n"
+                  << "  missing order refs: " << engine.missing_orders << "\n"
+                  << "  skipped non-printable C: " << engine.skipped_nonprintable << "\n";
+        if (errors) {
+            std::cout << "  parse errors: " << errors << "\n";
+        }
+        if (!quiet && !engine.by_stock.empty()) {
+            std::cout << "\nFinal VWAP by stock:\n";
+            for (const auto& kv : engine.by_stock) {
+                std::printf("  %-8s  vwap=%.4f  volume=%llu\n",
+                            kv.first.c_str(),
+                            kv.second.vwap(),
+                            static_cast<unsigned long long>(kv.second.volume));
+            }
+        }
+    }
+};
+
+struct DumpHandler {
     bool verbose = false;
     std::uint64_t counts[256] = {};
     std::uint64_t printed = 0;
@@ -31,7 +132,6 @@ struct PrintHandler {
     std::uint64_t errors = 0;
 
     void bump(char t) { ++counts[static_cast<unsigned char>(t)]; }
-
     bool want_print() const { return verbose || printed < max_print; }
 
     void on_system_event(const itch::SystemEvent& m) {
@@ -41,27 +141,20 @@ struct PrintHandler {
         std::cout << "S SystemEvent ts=" << fmt_ts(m.hdr.timestamp_ns)
                   << " code=" << m.event_code << "\n";
     }
-
     void on_stock_directory(const itch::StockDirectory& m) {
         bump('R');
         if (!want_print()) return;
         ++printed;
         std::cout << "R StockDirectory locate=" << m.hdr.stock_locate
-                  << " stock=" << m.stock.str()
-                  << " mkt=" << m.market_category
-                  << " fsi=" << m.financial_status
-                  << " lot=" << m.round_lot_size << "\n";
+                  << " stock=" << m.stock.str() << "\n";
     }
-
     void on_stock_trading_action(const itch::StockTradingAction& m) {
         bump('H');
         if (!want_print()) return;
         ++printed;
         std::cout << "H TradingAction stock=" << m.stock.str()
-                  << " state=" << m.trading_state
-                  << " reason=" << m.reason.str() << "\n";
+                  << " state=" << m.trading_state << "\n";
     }
-
     void on_reg_sho(const itch::RegSho& m) {
         bump('Y');
         if (!want_print()) return;
@@ -69,157 +162,82 @@ struct PrintHandler {
         std::cout << "Y RegSHO stock=" << m.stock.str()
                   << " action=" << m.reg_sho_action << "\n";
     }
-
-    void on_market_participant_position(const itch::MarketParticipantPosition& m) {
-        bump('L');
-        if (!want_print()) return;
-        ++printed;
-        std::cout << "L Participant mpid=" << m.mpid.str()
-                  << " stock=" << m.stock.str()
-                  << " pmm=" << m.primary_market_maker
-                  << " state=" << m.market_participant_state << "\n";
-    }
-
-    void on_mwcb_decline(const itch::MwcbDecline& m) {
-        bump('V');
-        if (!want_print()) return;
-        ++printed;
-        std::cout << "V MWCBDecline L1=" << itch::price8(m.level1)
-                  << " L2=" << itch::price8(m.level2)
-                  << " L3=" << itch::price8(m.level3) << "\n";
-    }
-
-    void on_mwcb_status(const itch::MwcbStatus& m) {
-        bump('W');
-        if (!want_print()) return;
-        ++printed;
-        std::cout << "W MWCBStatus level=" << m.breached_level << "\n";
-    }
-
-    void on_ipo_quoting(const itch::IpoQuotingPeriod& m) {
-        bump('K');
-        if (!want_print()) return;
-        ++printed;
-        std::cout << "K IPO stock=" << m.stock.str()
-                  << " release_s=" << m.ipo_quotation_release_time
-                  << " qual=" << m.ipo_quotation_release_qualifier
-                  << " price=" << itch::price4(m.ipo_price) << "\n";
-    }
-
     void on_add_order(const itch::AddOrder& m) {
         bump('A');
         if (!want_print()) return;
         ++printed;
-        std::cout << "A AddOrder ref=" << m.order_ref
-                  << " " << m.buy_sell << " " << m.shares
-                  << " " << m.stock.str()
+        std::cout << "A AddOrder ref=" << m.order_ref << " " << m.stock.str()
                   << " @" << itch::price4(m.price) << "\n";
     }
-
     void on_add_order_mpid(const itch::AddOrderMpid& m) {
         bump('F');
         if (!want_print()) return;
         ++printed;
-        std::cout << "F AddOrderMPID ref=" << m.base.order_ref
-                  << " " << m.base.buy_sell << " " << m.base.shares
-                  << " " << m.base.stock.str()
-                  << " @" << itch::price4(m.base.price)
-                  << " mpid=" << m.attribution.str() << "\n";
+        std::cout << "F AddOrderMPID " << m.base.stock.str() << "\n";
     }
-
     void on_order_executed(const itch::OrderExecuted& m) {
         bump('E');
         if (!want_print()) return;
         ++printed;
-        std::cout << "E Executed ref=" << m.order_ref
-                  << " shares=" << m.executed_shares
-                  << " match=" << m.match_number << "\n";
+        std::cout << "E Executed ref=" << m.order_ref << " shares=" << m.executed_shares << "\n";
     }
-
     void on_order_executed_with_price(const itch::OrderExecutedWithPrice& m) {
         bump('C');
         if (!want_print()) return;
         ++printed;
         std::cout << "C ExecutedPx ref=" << m.base.order_ref
-                  << " shares=" << m.base.executed_shares
-                  << " @" << itch::price4(m.execution_price)
-                  << " printable=" << m.printable << "\n";
+                  << " @" << itch::price4(m.execution_price) << "\n";
     }
-
     void on_order_cancel(const itch::OrderCancel& m) {
         bump('X');
         if (!want_print()) return;
         ++printed;
-        std::cout << "X Cancel ref=" << m.order_ref
-                  << " shares=" << m.canceled_shares << "\n";
+        std::cout << "X Cancel ref=" << m.order_ref << "\n";
     }
-
     void on_order_delete(const itch::OrderDelete& m) {
         bump('D');
         if (!want_print()) return;
         ++printed;
         std::cout << "D Delete ref=" << m.order_ref << "\n";
     }
-
     void on_order_replace(const itch::OrderReplace& m) {
         bump('U');
         if (!want_print()) return;
         ++printed;
-        std::cout << "U Replace " << m.original_order_ref << "->" << m.new_order_ref
-                  << " shares=" << m.shares
-                  << " @" << itch::price4(m.price) << "\n";
+        std::cout << "U Replace " << m.original_order_ref << "->" << m.new_order_ref << "\n";
     }
-
     void on_trade(const itch::Trade& m) {
         bump('P');
         if (!want_print()) return;
         ++printed;
         std::cout << "P Trade " << m.shares << " " << m.stock.str()
-                  << " @" << itch::price4(m.price)
-                  << " match=" << m.match_number << "\n";
+                  << " @" << itch::price4(m.price) << "\n";
     }
-
     void on_cross_trade(const itch::CrossTrade& m) {
         bump('Q');
         if (!want_print()) return;
         ++printed;
         std::cout << "Q Cross " << m.shares << " " << m.stock.str()
-                  << " @" << itch::price4(m.cross_price)
-                  << " type=" << m.cross_type << "\n";
+                  << " @" << itch::price4(m.cross_price) << "\n";
     }
-
     void on_broken_trade(const itch::BrokenTrade& m) {
         bump('B');
         if (!want_print()) return;
         ++printed;
         std::cout << "B Broken match=" << m.match_number << "\n";
     }
-
-    void on_noii(const itch::Noii& m) {
-        bump('I');
-        if (!want_print()) return;
-        ++printed;
-        std::cout << "I NOII " << m.stock.str()
-                  << " paired=" << m.paired_shares
-                  << " imb=" << m.imbalance_shares
-                  << " dir=" << m.imbalance_direction
-                  << " ref=" << itch::price4(m.current_reference_price) << "\n";
-    }
-
-    void on_rpii(const itch::Rpii& m) {
-        bump('N');
-        if (!want_print()) return;
-        ++printed;
-        std::cout << "N RPII " << m.stock.str()
-                  << " flag=" << m.interest_flag << "\n";
-    }
+    void on_market_participant_position(const itch::MarketParticipantPosition&) { bump('L'); }
+    void on_mwcb_decline(const itch::MwcbDecline&) { bump('V'); }
+    void on_mwcb_status(const itch::MwcbStatus&) { bump('W'); }
+    void on_ipo_quoting(const itch::IpoQuotingPeriod&) { bump('K'); }
+    void on_noii(const itch::Noii&) { bump('I'); }
+    void on_rpii(const itch::Rpii&) { bump('N'); }
 
     void on_unknown(char type, const std::uint8_t*, std::size_t len) {
         bump(type);
         ++errors;
         std::cerr << "unknown type='" << type << "' len=" << len << "\n";
     }
-
     void on_error(const std::string& what) {
         ++errors;
         std::cerr << "error: " << what << "\n";
@@ -242,24 +260,37 @@ struct PrintHandler {
 
 void usage(const char* argv0) {
     std::cerr
-        << "Usage: " << argv0 << " [--verbose|-v] [--limit N] <itch_file>\n"
-        << "  Parses a Nasdaq ITCH 5.0 daily binary file\n"
-        << "  (uint16 BE length + payload per message).\n";
+        << "Usage: " << argv0 << " [options] <itch_file>\n"
+        << "  Default: parse ITCH 5.0 and print running VWAP on each trade.\n"
+        << "Options:\n"
+        << "  --dump            Dump decoded messages instead of VWAP\n"
+        << "  --quiet           VWAP mode: summary only (no per-trade lines)\n"
+        << "  --limit N         Max lines to print (VWAP or dump)\n"
+        << "  -v, --verbose     Dump mode: print all messages\n"
+        << "  -h, --help        Show help\n";
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
     const char* path = nullptr;
-    PrintHandler handler;
+    bool dump_mode = false;
+    bool quiet = false;
+    bool verbose = false;
+    std::uint64_t limit = static_cast<std::uint64_t>(-1);
+    bool limit_set = false;
 
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
-        if (arg == "-v" || arg == "--verbose") {
-            handler.verbose = true;
-            handler.max_print = static_cast<std::uint64_t>(-1);
+        if (arg == "--dump") {
+            dump_mode = true;
+        } else if (arg == "--quiet") {
+            quiet = true;
+        } else if (arg == "-v" || arg == "--verbose") {
+            verbose = true;
         } else if (arg == "--limit" && i + 1 < argc) {
-            handler.max_print = static_cast<std::uint64_t>(std::strtoull(argv[++i], nullptr, 10));
+            limit = static_cast<std::uint64_t>(std::strtoull(argv[++i], nullptr, 10));
+            limit_set = true;
         } else if (arg == "-h" || arg == "--help") {
             usage(argv[0]);
             return 0;
@@ -279,9 +310,29 @@ int main(int argc, char** argv) {
 
     try {
         const std::vector<std::uint8_t> buf = itch::load_file(path);
-        itch::Parser<PrintHandler> parser(handler);
-        const std::uint64_t n = parser.parse_file_buffer(buf.data(), buf.size());
-        handler.print_summary(n);
+
+        if (dump_mode) {
+            DumpHandler handler;
+            handler.verbose = verbose;
+            if (limit_set) {
+                handler.max_print = limit;
+            } else if (!verbose) {
+                handler.max_print = 20;
+            }
+            itch::Parser<DumpHandler> parser(handler);
+            const std::uint64_t n = parser.parse_file_buffer(buf.data(), buf.size());
+            handler.print_summary(n);
+            return handler.errors ? 2 : 0;
+        }
+
+        VwapHandler handler;
+        handler.quiet = quiet;
+        if (limit_set) {
+            handler.print_limit = limit;
+        }
+        itch::Parser<VwapHandler> parser(handler);
+        parser.parse_file_buffer(buf.data(), buf.size());
+        handler.print_summary();
         return handler.errors ? 2 : 0;
     } catch (const std::exception& ex) {
         std::cerr << "fatal: " << ex.what() << "\n";
