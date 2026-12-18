@@ -6,8 +6,8 @@
 !README.md
 !itch_parser/
 !itch_parser/**
-!moldudp.pdf
-!NQTVITCHspecification.pdf
+!documents/
+!documents/**
 
 # Never publish build outputs even under itch_parser/
 itch_parser/build/

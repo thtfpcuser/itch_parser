@@ -10,7 +10,7 @@ namespace itch {
 namespace moldudp64 {
 
 // MoldUDP64 (used by TotalView-ITCH 5.0 over UDP multicast).
-// Note: the moldudp.pdf in this repo describes the older MoldUDP (little-endian,
+// Note: documents/moldudp.pdf describes the older MoldUDP (little-endian,
 // 4-byte sequence). MoldUDP64 uses big-endian fields and an 8-byte sequence number.
 //
 // Downstream packet header (20 bytes):

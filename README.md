@@ -55,14 +55,15 @@ python itch_parser/scripts/download_itch_data.py --file S112825-v50.txt.gz
 
 ## Specs included
 
-- `NQTVITCHspecification.pdf` — TotalView-ITCH 5.0
-- `moldudp.pdf` — MoldUDP transport (reference; live feeds often use MoldUDP64)
+- `documents/NQTVITCHspecification.pdf` — TotalView-ITCH 5.0
+- `documents/moldudp.pdf` — MoldUDP transport (reference; live feeds often use MoldUDP64)
 
 Protocol documents remain the property of their respective owners (NASDAQ / Nasdaq, Inc.). This project does not claim ownership of those specifications.
 
 ## Layout
 
 ```
+documents/             Protocol specification PDFs
 itch_parser/           CMake project (static library + CLI)
   include/             Public headers
   src/                 Library sources
