@@ -9,3 +9,8 @@ out/
 *.dll
 *.pdb
 .vs/
+
+# Downloaded Nasdaq sample days (often multi-GB). Keep the tiny synthetic fixture.
+testdata/*
+!testdata/sample_trades.bin
+!testdata/.gitkeep
